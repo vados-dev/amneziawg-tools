@@ -38,10 +38,12 @@ jobs:
     env:
       UPSTREAM_URL: https://github.com/amnezia-vpn/amneziawg-tools.git
 
-    steps:
-      - name: Update build tools
-        run: dnf update -y
+    outputs:
+      ver: ${{ steps.version.outputs.ver }}
+      bump: ${{ steps.version.outputs.bump }}
+      ref: ${{ steps.version.outputs.ref }}
 
+    steps:
       - name: Checkout
         uses: actions/checkout@v6
 
@@ -60,22 +62,24 @@ jobs:
         run: |
           set -euo pipefail
           auth_url="https://x-access-token:${GH_TOKEN}@${GITHUB_SERVER_URL#https://}/${GITHUB_REPOSITORY}.git"
-          repo_url="https://github.com/${GITHUB_REPOSITORY}.git"
 
           if [[ -n "${UPSTREAM_REF}" ]]; then
-            ref="${UPSTREAM_REF}"
+            # допускаем ввод и с "v", и без — приводим к полному имени тега
+            case "${UPSTREAM_REF}" in
+              v*) tag="${UPSTREAM_REF}" ;;
+              *)  tag="v${UPSTREAM_REF}" ;;
+            esac
           else
-            ref="$(curl -fsSL 'https://api.github.com/repos/amnezia-vpn/amneziawg-tools/tags?per_page=30' \
-              | jq -r '[.[].name] | map(sub("^v";"")) | sort | last')"
+            tag="$(curl -fsSL 'https://api.github.com/repos/amnezia-vpn/amneziawg-tools/tags?per_page=100' \
+              | jq -r '.[].name' | sort -V | tail -n1)"
           fi
 
-          if ! git ls-remote --tags --refs "${UPSTREAM_URL}" | grep -q "refs/tags/${ref}$" \
-             && ! git ls-remote --heads "${UPSTREAM_URL}" | grep -q "refs/heads/${ref}$"; then
-            echo "::error::Ref ${ref} не найден в апстриме" >&2
+          if ! git ls-remote --tags --refs "${UPSTREAM_URL}" | grep -qE "refs/tags/${tag}\$"; then
+            echo "::error::Tag ${tag} не найден в апстриме" >&2
             exit 1
           fi
 
-          ver="$(printf '%s' "${ref#v}" | tr '-' '.')"
+          ver="${tag#v}"
 
           bump=1
           if git clone --depth 1 --branch gh-pages "${auth_url}" /tmp/pages 2>/dev/null \
@@ -88,9 +92,9 @@ jobs:
           [[ -n "${BUMP_INPUT}" ]] && bump="${BUMP_INPUT}"
 
           {
-            echo "ref=${ref}"        >> "${GITHUB_OUTPUT}"
-            echo "ver=${ver}"        >> "${GITHUB_OUTPUT}"
-            echo "bump=${bump}"      >> "${GITHUB_OUTPUT}"
+            echo "ref=${tag}"   >> "${GITHUB_OUTPUT}"
+            echo "ver=${ver}"   >> "${GITHUB_OUTPUT}"
+            echo "bump=${bump}" >> "${GITHUB_OUTPUT}"
           }
 
       - name: Prepare patched source
@@ -112,12 +116,12 @@ jobs:
           done
 
           # Кастомный awgctl из нашей репы перекрывает апстримный скрипт.
-          if [[ -f awgctl ]]; then
+          if [[ -d include ]]; then
             quick="$(find srcup/src -path '*quick*' -name '*.bash' | head -n1)"
-            wgcomp="$(find srcup/src -path 'completion' -name 'wg.bash-completion' | head -n1)"
-            quickcomp="$(find srcup/src -path 'completion' -name '*-quick.bash-completion' | head -n1)"
-            units="$(find srcup/src -path 'systemd' -name '*@.service' | head -n1)"
-            unitt="$(find srcup/src -path 'systemd' -name '*.target' | head -n1)"
+            wgcomp="$(find srcup/src -path '*completion*' -name 'wg.bash-completion' | head -n1)"
+            quickcomp="$(find srcup/src -path '*completion*' -name '*quick*.bash-completion' | head -n1)"
+            units="$(find srcup/src -path '*systemd*' -name '*@.service' | head -n1)"
+            unitt="$(find srcup/src -path '*systemd*' -name '*.target' | head -n1)"
             if [[ -n "${quick}" ]]; then
               cp include/awgctl "${quick}"
             else
@@ -168,10 +172,21 @@ jobs:
           echo "### Собрано" >> "${GITHUB_STEP_SUMMARY}"
           ls -la out/ >> "${GITHUB_STEP_SUMMARY}"
 
+      - name: Upload RPMs
+        uses: actions/upload-artifact@v4
+        with:
+          name: rpms
+          path: out/*.rpm
+          if-no-files-found: error
+
   publish-pages-index:
     if: ${{ inputs.publish_dnf_repo }}
     needs: build
     uses: ./.github/workflows/publish-pages-index.yml
+    with:                                    # ← это добавить
+      ver: ${{ needs.build.outputs.ver }}
+      bump: ${{ needs.build.outputs.bump }}
+      ref: ${{ needs.build.outputs.ref }}
     secrets: inherit
 
 #      - name: Publish to gh-pages

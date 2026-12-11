@@ -5,14 +5,19 @@ permissions:
 
 on:
   workflow_call:
-#  push:
-#    branches:
-#      - master
-#    paths:
-#      - README.md
-#      - .github/workflows/publish-pages-index.yml
-#      - .github/pages/site.json
-#      - src/*
+    inputs:
+      ver:
+        required: false
+        default: ""
+        type: string
+      bump:
+        required: false
+        default: ""
+        type: string
+      ref:
+        required: false
+        default: ""
+        type: string
   workflow_dispatch:
 
 jobs:
@@ -164,11 +169,25 @@ jobs:
             sed -i '/BODY_PLACEHOLDER/d' /tmp/index.html
           fi
 
+      - name: Install createrepo-c
+        if: ${{ inputs.ver != '' }}
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq createrepo-c
+
+      - name: Download RPMs
+        if: ${{ inputs.ver != '' }}
+        uses: actions/download-artifact@v4
+        with:
+          name: rpms
+          path: /tmp/rpms
+
       - name: Publish index to gh-pages
         shell: bash
         env:
           GH_REPO: ${{ github.repository }}
           GH_TOKEN: ${{ github.token }}
+          VER: ${{ inputs.ver }}
+          BUMP: ${{ inputs.bump }}
+          KEEP_BUILDS: "3"
         run: |
           set -euo pipefail
 
@@ -188,6 +207,31 @@ jobs:
           if git ls-remote --exit-code --heads origin gh-pages >/dev/null 2>&1; then
             git fetch --depth 1 origin gh-pages
             git reset --hard FETCH_HEAD
+          fi
+
+          if [[ -d /tmp/rpms && -n "${VER:-}" ]]; then
+            owner_lc="$(printf '%s' "${GH_REPO%/*}" | tr '[:upper:]' '[:lower:]')"
+            base_url="https://${owner_lc}.github.io/${GH_REPO#*/}"
+
+            mkdir -p el10/x86_64 el10/state
+            cp -f /tmp/rpms/*.rpm el10/x86_64/
+
+            (
+              cd el10/x86_64
+              ls -1 amneziawg-tools-*.x86_64.rpm 2>/dev/null \
+                | sort -V | tac | tail -n +$((KEEP_BUILDS + 1)) | xargs -r rm -f
+              createrepo_c .
+            )
+
+            cat > el10/amneziawg-tools.repo <<EOF
+          [amneziawg-tools]
+          name=amneziawg-tools custom (el10)
+          baseurl=${base_url}/el10/x86_64/
+          enabled=1
+          gpgcheck=0
+          EOF
+
+            printf '%s %s\n' "${VER}" "${BUMP}" > el10/state/bump.txt
           fi
 
           cp -f /tmp/index.html index.html
@@ -386,15 +430,17 @@ jobs:
             rm -f "${body_tmp}" "${style_tmp}" "${top_tmp}"
           }
 
-          if [[ -d repo ]]; then
-            find ./repo -type f -name 'README.html' -delete
-            while IFS= read -r -d '' dir; do
-              if [[ -f "${dir}/index.html" ]] && ! grep -q 'AUTOGEN_DIR_INDEX' "${dir}/index.html"; then
-                continue
-              fi
-              render_dir_index "${dir}"
-            done < <(find ./repo -type d -print0 | sort -z)
-          fi
+          for base in repo el10; do
+            if [[ -d "$base" ]]; then
+              find "./$base" -type f -name 'README.html' -delete
+              while IFS= read -r -d '' dir; do
+                if [[ -f "${dir}/index.html" ]] && ! grep -q 'AUTOGEN_DIR_INDEX' "${dir}/index.html"; then
+                  continue
+                fi
+                render_dir_index "${dir}"
+              done < <(find "./$base" -type d -print0 | sort -z)
+            fi
+          done
 
           git add -A
           if git diff --cached --quiet; then
