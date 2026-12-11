@@ -42,7 +42,6 @@ always outranks the original amneziawg-tools builds.
 %set_build_flags
 %make_build RUNSTATEDIR=%{_rundir} -C src
 
-
 %install
 %make_install -C src PREFIX=%{_prefix}
 
@@ -52,3 +51,5 @@ always outranks the original amneziawg-tools builds.
 %{_bindir}/awgctl
 %{_mandir}/man8/*
 %{_datadir}/bash-completion/completions/*
+%{_unitdir}/awgctl@.service
+%{_unitdir}/awgctl.target
