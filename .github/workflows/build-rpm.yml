@@ -151,6 +151,7 @@ jobs:
               -czf "SOURCES/amneziawg-tools-${VER}.tar.gz" -C srcup .
 
       - name: Build RPM
+        id: build-rpm
         env:
           VER: ${{ steps.version.outputs.ver }}
           BUMP: ${{ steps.version.outputs.bump }}
