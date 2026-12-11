@@ -1,0 +1,5 @@
+[amneziawg-tools]
+name=amneziawg-tools custom (el10)
+baseurl=https://vados-dev.github.io/amneziawg-tools/el10/x86_64/
+enabled=1
+gpgcheck=0
