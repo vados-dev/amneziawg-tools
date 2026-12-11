@@ -53,3 +53,7 @@ always outranks the original amneziawg-tools builds.
 %{_datadir}/bash-completion/completions/*
 %{_unitdir}/awgctl@.service
 %{_unitdir}/awgctl.target
+
+%changelog
+* Fri Dec 11 2026 CI Builder <ci@localhost> - r1
+- Automated build from upstream sources (awgif/awgctl rename).
