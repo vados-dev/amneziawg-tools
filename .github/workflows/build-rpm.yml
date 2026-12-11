@@ -1,0 +1,199 @@
+name: amneziawg-tools RPM (awgif + awgctl)
+
+permissions:
+  contents: write
+
+concurrency:
+  group: amneziawg-tools-publish
+  cancel-in-progress: false
+
+on:
+  workflow_dispatch:
+    inputs:
+      upstream_ref:
+        description: "Тег или ветка апстрима (пусто = последний тег)"
+        required: false
+        default: ""
+        type: string
+      bump:
+        description: "Номер сборки rN (пусто = авто из gh-pages)"
+        required: false
+        default: ""
+        type: string
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    container:
+      image: ghcr.io/vados-dev/build-images/rpm-centos-10:latest
+      credentials:
+        username: ${{ github.actor }}
+        password: ${{ github.token }}
+    env:
+      UPSTREAM_URL: https://github.com/amnezia-vpn/amneziawg-tools.git
+
+    steps:
+      - name: Install build tools
+        run: dnf install -y rpm-build createrepo_c git jq
+
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Configure git
+        run: |
+          git config --global --add safe.directory "${GITHUB_WORKSPACE}"
+          git config --global user.name  "github-actions[bot]"
+          git config --global user.email "41898282+github-actions[bot]@users.noreply.github.com"
+
+      - name: Resolve version
+        id: version
+        env:
+          GH_TOKEN: ${{ github.token }}
+          UPSTREAM_REF: ${{ inputs.upstream_ref }}
+          BUMP_INPUT: ${{ inputs.bump }}
+        run: |
+          set -euo pipefail
+          auth_url="https://x-access-token:${GH_TOKEN}@${GITHUB_SERVER_URL#https://}/${GITHUB_REPOSITORY}.git"
+          repo_url="https://github.com/${GITHUB_REPOSITORY}.git"
+
+          if [[ -n "${UPSTREAM_REF}" ]]; then
+            ref="${UPSTREAM_REF}"
+          else
+            ref="$(curl -fsSL 'https://api.github.com/repos/amnezia-vpn/amneziawg-tools/tags?per_page=30' \
+              | jq -r '[.[].name] | map(sub("^v";"")) | sort | last')"
+          fi
+
+          if ! git ls-remote --tags --refs "${UPSTREAM_URL}" | grep -q "refs/tags/${ref}$" \
+             && ! git ls-remote --heads "${UPSTREAM_URL}" | grep -q "refs/heads/${ref}$"; then
+            echo "::error::Ref ${ref} не найден в апстриме" >&2
+            exit 1
+          fi
+
+          ver="$(printf '%s' "${ref#v}" | tr '-' '.')"
+
+          bump=1
+          if git clone --depth 1 --branch gh-pages "${auth_url}" /tmp/pages 2>/dev/null \
+             && [[ -f /tmp/pages/el10/state/bump.txt ]]; then
+            read -r last_ver last_bump < /tmp/pages/el10/state/bump.txt
+            if [[ "${last_ver}" == "${ver}" && -z "${BUMP_INPUT}" ]]; then
+              bump=$((last_bump + 1))
+            fi
+          fi
+          [[ -n "${BUMP_INPUT}" ]] && bump="${BUMP_INPUT}"
+
+          {
+            echo "ref=${ref}"        >> "${GITHUB_OUTPUT}"
+            echo "ver=${ver}"        >> "${GITHUB_OUTPUT}"
+            echo "bump=${bump}"      >> "${GITHUB_OUTPUT}"
+          }
+
+      - name: Prepare patched source
+        env:
+          REF: ${{ steps.version.outputs.ref }}
+          VER: ${{ steps.version.outputs.ver }}
+        run: |
+          set -euo pipefail
+          git clone --depth 1 --branch "${REF}" "${UPSTREAM_URL}" srcup
+
+          # awg -> awgif, awg-quick -> awgctl. Порядок sed'ов важен:
+          # сначала составное имя, потом одиночное.
+          files=( srcup/src/Makefile )
+          while IFS= read -r f; do files+=("$f"); done < <(find srcup/src -path '*quick*' -name '*.bash')
+          while IFS= read -r f; do files+=("$f"); done < <(find srcup -maxdepth 2 -path '*completion*' -name '*.bash' 2>/dev/null || true)
+          for f in "${files[@]}"; do
+            [[ -f "$f" ]] || continue
+            sed -i -e 's/awg-quick/awgctl/g' -e 's/\bawg\b/awgif/g' "$f"
+          done
+
+          # Кастомный awgctl из нашей репы перекрывает апстримный скрипт.
+          if [[ -f awgctl ]]; then
+            quick="$(find srcup/src -path '*quick*' -name '*.bash' | head -n1)"
+            if [[ -n "${quick}" ]]; then
+              cp awgctl "${quick}"
+            else
+              echo "::warning::Скрипт wg-quick в апстриме не найден — кастомный awgctl не применён"
+            fi
+          fi
+
+          mkdir -p SOURCES
+          tar --transform "s,^\./,amneziawg-tools-${VER}/," \
+              --transform "s,^\.$,amneziawg-tools-${VER}," \
+              -czf "SOURCES/amneziawg-tools-${VER}.tar.gz" -C srcup .
+
+      - name: Build RPM
+        env:
+          VER: ${{ steps.version.outputs.ver }}
+          BUMP: ${{ steps.version.outputs.bump }}
+        run: |
+          set -euo pipefail
+          sed -i -e "s|^Version:.*|Version: ${VER}|" \
+                 -e "s|^Release:.*|Release: r${BUMP}%{?dist}|" rpm/amneziawg-tools.spec
+
+          mkdir -p ~/rpmbuild/{BUILD,RPMS,SOURCES,SPECS,SRPMS}
+          cp SOURCES/*.tar.gz ~/rpmbuild/SOURCES/
+          rpmbuild -ba --define "_topdir ${HOME}/rpmbuild" rpm/amneziawg-tools.spec
+
+          mkdir -p out
+          find ~/rpmbuild/RPMS -name '*.rpm' -exec cp {} out/ \;
+          echo "### Собрано" >> "${GITHUB_STEP_SUMMARY}"
+          ls -la out/ >> "${GITHUB_STEP_SUMMARY}"
+
+      - name: Publish to gh-pages
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REF: ${{ steps.version.outputs.ref }}
+          VER: ${{ steps.version.outputs.ver }}
+          BUMP: ${{ steps.version.outputs.bump }}
+          KEEP_BUILDS: "3"
+        run: |
+          set -euo pipefail
+          owner_lc="$(printf '%s' "${GITHUB_REPOSITORY_OWNER}" | tr '[:upper:]' '[:lower:]')"
+          repo_lc="$(printf '%s' "${GITHUB_REPOSITORY}" | tr '[:upper:]' '[:lower:]')"
+          base_url="https://${owner_lc}.github.io/${repo_lc#*/}"
+          repo_url="https://x-access-token:${GH_TOKEN}@${GITHUB_SERVER_URL#https://}/${GITHUB_REPOSITORY}.git"
+
+          if git clone --depth 1 --branch gh-pages "${repo_url}" gh-pages 2>/dev/null; then
+            cd gh-pages
+          else
+            mkdir gh-pages && cd gh-pages
+            git init -b gh-pages
+            git remote add origin "${repo_url}"
+          fi
+
+          mkdir -p el10/x86_64 el10/state
+          cp ../out/*.rpm el10/x86_64/
+
+          # храним KEEP_BUILDS свежайших сборок, старые сносим
+          (
+            cd el10/x86_64
+            ls -1 amneziawg-tools-*.x86_64.rpm 2>/dev/null \
+              | sort -V | tac | tail -n +$((KEEP_BUILDS + 1)) | xargs -r rm -f
+          )
+
+          createrepo_c el10/x86_64/
+
+          cat > el10/amneziawg-tools.repo <<EOF
+          [amneziawg-tools]
+          name=amneziawg-tools custom (el10)
+          baseurl=${base_url}/el10/x86_64/
+          enabled=1
+          gpgcheck=0
+          EOF
+
+          printf '%s %s\n' "${VER}" "${BUMP}" > el10/state/bump.txt
+
+          git add -A
+          if git diff --cached --quiet; then
+            echo "Nothing to publish"
+          else
+            git commit -m "amneziawg-tools ${VER}-r${BUMP} (upstream ${REF})"
+            git push origin gh-pages
+          fi
+
+          {
+            echo "### Публикация"
+            echo "- версия: \`${VER}-r${BUMP}\`"
+            echo "- апстрим: \`${REF}\`"
+            echo "- репо-файл: \`${base_url}/el10/amneziawg-tools.repo\`"
+          } >> "${GITHUB_STEP_SUMMARY}"
