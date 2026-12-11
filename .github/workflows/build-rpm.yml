@@ -34,11 +34,11 @@ jobs:
       UPSTREAM_URL: https://github.com/amnezia-vpn/amneziawg-tools.git
 
     steps:
-      - name: Install build tools
-        run: dnf install -y rpm-build createrepo_c git jq
+      - name: Update build tools
+        run: dnf update -y
 
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@v6
 
       - name: Configure git
         run: |
@@ -109,10 +109,34 @@ jobs:
           # Кастомный awgctl из нашей репы перекрывает апстримный скрипт.
           if [[ -f awgctl ]]; then
             quick="$(find srcup/src -path '*quick*' -name '*.bash' | head -n1)"
+            wgcomp="$(find srcup/src -path 'completion' -name 'wg.bash-completion' | head -n1)"
+            quickcomp="$(find srcup/src -path 'completion' -name '*-quick.bash-completion' | head -n1)"
+            units="$(find srcup/src -path 'systemd' -name '*@.service' | head -n1)"
+            unitt="$(find srcup/src -path 'systemd' -name '*.target' | head -n1)"
             if [[ -n "${quick}" ]]; then
-              cp awgctl "${quick}"
+              cp include/awgctl "${quick}"
             else
               echo "::warning::Скрипт wg-quick в апстриме не найден — кастомный awgctl не применён"
+            fi
+            if [[ -n "${wgcomp}" ]]; then
+              cp include/completion/awgif.bash-completion "${wgcomp}"
+            else
+              echo "::warning::Скрипт wg.bash-completion в апстриме не найден — кастомный awgif.bash-completion не применён"
+            fi
+            if [[ -n "${quickcomp}" ]]; then
+              cp include/completion/awgctl.bash-completion "${quickcomp}"
+            else
+              echo "::warning::Скрипт wg-quick.bash-completion в апстриме не найден — кастомный awgctl.bash-completion не применён"
+            fi
+            if [[ -n "${units}" ]]; then
+              cp include/systemd/awgctl@.service "${units}"
+            else
+              echo "::warning::Unit wg-quick@.service в апстриме не найден — кастомный awgctl@.service не применён"
+            fi
+            if [[ -n "${unitt}" ]]; then
+              cp include/systemd/awgctl.target "${unitt}"
+            else
+              echo "::warning::Unit wg-quick.target в апстриме не найден — кастомный awgctl.target не применён"
             fi
           fi
 
