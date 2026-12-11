@@ -1,9 +1,9 @@
 Name:           amneziawg-tools
-Version:        1.0.20260618
+Version:        3.1.20260812
 Release:        r1%{?dist}
 Summary:        AmneziaWG userland tools with custom naming (awgif, awgctl)
 
-License:        GPL-2.0
+License:        MIT
 URL:            https://github.com/amnezia-vpn/amneziawg-tools
 Source0:        %{name}-%{version}.tar.gz
 
