@@ -15,6 +15,11 @@ on:
         required: false
         default: ""
         type: string
+      publish_dnf_repo:
+        description: "Publish DNF repository to gh-pages"
+        required: true
+        default: true
+        type: boolean
       bump:
         description: "Номер сборки rN (пусто = авто из gh-pages)"
         required: false
@@ -163,61 +168,68 @@ jobs:
           echo "### Собрано" >> "${GITHUB_STEP_SUMMARY}"
           ls -la out/ >> "${GITHUB_STEP_SUMMARY}"
 
-      - name: Publish to gh-pages
-        env:
-          GH_TOKEN: ${{ github.token }}
-          REF: ${{ steps.version.outputs.ref }}
-          VER: ${{ steps.version.outputs.ver }}
-          BUMP: ${{ steps.version.outputs.bump }}
-          KEEP_BUILDS: "3"
-        run: |
-          set -euo pipefail
-          owner_lc="$(printf '%s' "${GITHUB_REPOSITORY_OWNER}" | tr '[:upper:]' '[:lower:]')"
-          repo_lc="$(printf '%s' "${GITHUB_REPOSITORY}" | tr '[:upper:]' '[:lower:]')"
-          base_url="https://${owner_lc}.github.io/${repo_lc#*/}"
-          repo_url="https://x-access-token:${GH_TOKEN}@${GITHUB_SERVER_URL#https://}/${GITHUB_REPOSITORY}.git"
+  publish-pages-index:
+    if: ${{ inputs.publish_dnf_repo }}
+    needs: build-rpm
+    uses: ./.github/workflows/publish-pages-index.yml
+    secrets: inherit
 
-          if git clone --depth 1 --branch gh-pages "${repo_url}" gh-pages 2>/dev/null; then
-            cd gh-pages
-          else
-            mkdir gh-pages && cd gh-pages
-            git init -b gh-pages
-            git remote add origin "${repo_url}"
-          fi
-
-          mkdir -p el10/x86_64 el10/state
-          cp ../out/*.rpm el10/x86_64/
-
-          # храним KEEP_BUILDS свежайших сборок, старые сносим
-          (
-            cd el10/x86_64
-            ls -1 amneziawg-tools-*.x86_64.rpm 2>/dev/null \
-              | sort -V | tac | tail -n +$((KEEP_BUILDS + 1)) | xargs -r rm -f
-          )
-
-          createrepo_c el10/x86_64/
-
-          cat > el10/amneziawg-tools.repo <<EOF
-          [amneziawg-tools]
-          name=amneziawg-tools custom (el10)
-          baseurl=${base_url}/el10/x86_64/
-          enabled=1
-          gpgcheck=0
-          EOF
-
-          printf '%s %s\n' "${VER}" "${BUMP}" > el10/state/bump.txt
-
-          git add -A
-          if git diff --cached --quiet; then
-            echo "Nothing to publish"
-          else
-            git commit -m "amneziawg-tools ${VER}-r${BUMP} (upstream ${REF})"
-            git push origin gh-pages
-          fi
-
-          {
-            echo "### Публикация"
-            echo "- версия: \`${VER}-r${BUMP}\`"
-            echo "- апстрим: \`${REF}\`"
-            echo "- репо-файл: \`${base_url}/el10/amneziawg-tools.repo\`"
-          } >> "${GITHUB_STEP_SUMMARY}"
+#      - name: Publish to gh-pages
+#        env:
+#          GH_TOKEN: ${{ github.token }}
+#          REF: ${{ steps.version.outputs.ref }}
+#          VER: ${{ steps.version.outputs.ver }}
+#          BUMP: ${{ steps.version.outputs.bump }}
+#          KEEP_BUILDS: "3"
+#        run: |
+#          set -euo pipefail
+#          owner_lc="$(printf '%s' "${GITHUB_REPOSITORY_OWNER}" | tr '[:upper:]' '[:lower:]')"
+#          repo_lc="$(printf '%s' "${GITHUB_REPOSITORY}" | tr '[:upper:]' '[:lower:]')"
+#          base_url="https://${owner_lc}.github.io/${repo_lc#*/}"
+#          repo_url="https://x-access-token:${GH_TOKEN}@${GITHUB_SERVER_URL#https://}/${GITHUB_REPOSITORY}.git"
+#
+#          if git clone --depth 1 --branch gh-pages "${repo_url}" gh-pages 2>/dev/null; then
+#            cd gh-pages
+#          else
+#            mkdir gh-pages && cd gh-pages
+#            git init -b gh-pages
+#            git remote add origin "${repo_url}"
+#          fi
+#
+#          mkdir -p el10/x86_64 el10/state
+#          cp ../out/*.rpm el10/x86_64/
+#
+#          # храним KEEP_BUILDS свежайших сборок, старые сносим
+#          (
+#            cd el10/x86_64
+#            ls -1 amneziawg-tools-*.x86_64.rpm 2>/dev/null \
+#              | sort -V | tac | tail -n +$((KEEP_BUILDS + 1)) | xargs -r rm -f
+#          )
+#
+#          createrepo_c el10/x86_64/
+#
+#          cat > el10/amneziawg-tools.repo <<EOF
+#          [amneziawg-tools]
+#          name=amneziawg-tools custom (el10)
+#          baseurl=${base_url}/el10/x86_64/
+#          enabled=1
+#          gpgcheck=0
+#          EOF
+#
+#          printf '%s %s\n' "${VER}" "${BUMP}" > el10/state/bump.txt
+#
+#          git add -A
+#          if git diff --cached --quiet; then
+#            echo "Nothing to publish"
+#          else
+#            git commit -m "amneziawg-tools ${VER}-r${BUMP} (upstream ${REF})"
+#            git push origin gh-pages
+#          fi
+#
+#          {
+#            echo "### Публикация"
+#            echo "- версия: \`${VER}-r${BUMP}\`"
+#            echo "- апстрим: \`${REF}\`"
+#            echo "- репо-файл: \`${base_url}/el10/amneziawg-tools.repo\`"
+#          } >> "${GITHUB_STEP_SUMMARY}"
+#
