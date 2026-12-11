@@ -10,8 +10,16 @@ Source0:        %{name}-%{version}.tar.gz
 BuildRequires:  gcc
 BuildRequires:  make
 BuildRequires:  libmnl-devel
+BuildRequires:  systemd
+BuildRequires:  systemd-rpm-macros
 
 Requires:       iproute
+
+%global _prefix /usr
+
+# ОТКЛЮЧЕНИЕ DEBUGSOURCE/DEBUGINFO
+%global debug_package %{nil}
+%global _debugsource_packages %{nil}
 
 %description
 Userland tools for AmneziaWG, renamed for this deployment:
@@ -24,8 +32,16 @@ always outranks the original amneziawg-tools builds.
 %prep
 %autosetup -n %{name}-%{version}
 
+#%prep
+#%autosetup -p1
+
+#%build
+#%make_build -C src
+
 %build
-%make_build -C src
+%set_build_flags
+%make_build RUNSTATEDIR=%{_rundir} -C src
+
 
 %install
 %make_install -C src PREFIX=%{_prefix}
