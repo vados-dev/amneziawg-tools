@@ -28,7 +28,6 @@ on:
 
 jobs:
   build:
-    id: build-rpm
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     container:
@@ -171,7 +170,7 @@ jobs:
 
   publish-pages-index:
     if: ${{ inputs.publish_dnf_repo }}
-    needs: build-rpm
+    needs: build
     uses: ./.github/workflows/publish-pages-index.yml
     secrets: inherit
 
