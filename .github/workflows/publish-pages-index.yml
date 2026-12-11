@@ -198,10 +198,12 @@ jobs:
           mkdir -p "${publish_root}"
           cd "${publish_root}"
 
-          git init
+          git init --object-format=sha256
           git checkout -b gh-pages
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git config --global init.defaultBranch gh-pages
+          git config --global protocol.version 2
           git remote add origin "${remote_url}"
 
           if git -c protocol.version=2 ls-remote --exit-code --heads origin gh-pages >/dev/null 2>&1; then
